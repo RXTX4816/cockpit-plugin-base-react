@@ -1,4 +1,5 @@
 import { HostError, type FileOptions, type Host, type HostProcess, type RunOptions } from "./types";
+import { replaceFile } from "../lib/replaceFile";
 
 interface CockpitFailure {
   message?: string;
@@ -76,7 +77,7 @@ export function createCockpitHost(): Host {
 
     async writeFile(path: string, content: string, options: FileOptions = {}): Promise<void> {
       try {
-        await openFile(path, options).replace(content);
+        await replaceFile(openFile(path, options), content);
       } catch (e) {
         throw toHostError(e, [], "");
       }

@@ -87,6 +87,22 @@ describe("cockpit adapter", () => {
     expect(file).toHaveBeenNthCalledWith(2, "/b");
   });
 
+  // Without the tag Cockpit gives the new file the default mode, opening private files to everyone.
+  it.each(["1:tag-of-current-version", "-"])("writes with the tag of the version it replaces (%s)", async tag => {
+    const replace = vi.fn(async () => undefined);
+    const read = () => ({ then: (ok: (content: string | null, tag: string) => void) => ok("old", tag) });
+    vi.stubGlobal("cockpit", { spawn, file: () => ({ read, replace }) });
+    await createCockpitHost().writeFile("/etc/secret", "new");
+    expect(replace).toHaveBeenCalledWith("new", tag);
+  });
+
+  it("does not write when the current version cannot be read", async () => {
+    const replace = vi.fn(async () => undefined);
+    vi.stubGlobal("cockpit", { spawn, file: () => ({ read: async () => { throw { problem: "access-denied" }; }, replace }) });
+    await expect(createCockpitHost().writeFile("/etc/secret", "new")).rejects.toMatchObject({ problem: "access-denied" });
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   it("wraps file failures in a HostError", async () => {
     vi.stubGlobal("cockpit", { spawn, file: () => ({ read: async () => { throw { problem: "access-denied", message: "" }; } }) });
     const err = await createCockpitHost().readFile("/etc/shadow").catch(e => e);

@@ -41,7 +41,7 @@ describe("writeFile", () => {
     const mock = mockCockpitFile("existing");
     vi.spyOn(cockpit, "file").mockReturnValue(mock);
     await writeFile("/etc/test.conf", "new content", "try");
-    expect(mock.replace).toHaveBeenCalledWith("new content");
+    expect(mock.replace).toHaveBeenCalledWith("new content", undefined);
   });
 
   it("rejects when cockpit.file throws", async () => {
