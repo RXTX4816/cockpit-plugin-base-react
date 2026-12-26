@@ -102,7 +102,8 @@ declare const cockpit: {
     options?: { superuser?: "try" | "require"; syntax?: unknown }
   ): {
     read(): Promise<string | null>;
-    replace(content: string): Promise<void>;
+    /** `tag`: the version being replaced, as passed to `read().then((content, tag) => …)`. */
+    replace(content: string, tag?: string): Promise<void>;
     watch(callback: (content: string | null) => void): CockpitChannel;
   };
   channel(options: {

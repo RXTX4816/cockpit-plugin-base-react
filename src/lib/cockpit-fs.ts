@@ -1,3 +1,5 @@
+import { replaceFile } from "./replaceFile";
+
 /**
  * Reads a file via the Cockpit file API.
  * Returns `null` if the file does not exist (ENOENT) rather than throwing.
@@ -15,7 +17,7 @@ export async function readFile(
 }
 
 /**
- * Writes content to a file via the Cockpit file API.
+ * Writes content to a file via the Cockpit file API, keeping an existing file's owner and permissions.
  *
  * @param path      - Absolute path to the file.
  * @param content   - UTF-8 string content to write.
@@ -27,5 +29,5 @@ export async function writeFile(
   content: string,
   superuser?: "try" | "require",
 ): Promise<void> {
-  await cockpit.file(path, superuser ? { superuser } : undefined).replace(content);
+  await replaceFile(cockpit.file(path, superuser ? { superuser } : undefined), content);
 }

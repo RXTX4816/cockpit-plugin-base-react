@@ -27,6 +27,8 @@ catch (e) { if (e instanceof HostError) toast(e.message, e.exitStatus); }
 
 `HostError.message` is never empty: it is Cockpit's message, else what the command printed, else the exit status or problem code. `exists`, `mkdirp` and `remove` are small helpers that take a `Host`.
 
+`writeFile` keeps an existing file's owner and permissions. A file it creates gets the default mode (usually `0644`), so create files that hold secrets with a private mode first.
+
 ## Testing
 
 ```ts

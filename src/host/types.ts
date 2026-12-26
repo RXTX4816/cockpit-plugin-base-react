@@ -40,7 +40,7 @@ export interface Host {
   run(argv: string[], options?: RunOptions): HostProcess;
   /** The file's content, or `null` when it does not exist. */
   readFile(path: string, options?: FileOptions): Promise<string | null>;
-  /** Replaces the file's content, creating it when missing. */
+  /** Replaces the file's content, keeping its owner and permissions; creates it when missing. */
   writeFile(path: string, content: string, options?: FileOptions): Promise<void>;
 }
 
