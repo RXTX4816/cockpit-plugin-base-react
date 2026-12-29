@@ -93,6 +93,9 @@
     "./testing/host": {
       "default": "./src/testing/host.ts"
     },
+    "./testing/i18n": {
+      "default": "./src/testing/i18n.ts"
+    },
     "./tsconfig.base.json": "./tsconfig.base.json",
     "./eslint.config.base": {
       "default": "./eslint.config.base.js"

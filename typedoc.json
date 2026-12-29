@@ -4,7 +4,8 @@
     "src/index.ts",
     "src/components/index.ts",
     "src/systemd/index.ts",
-    "src/testing/helpers.ts"
+    "src/testing/helpers.ts",
+    "src/testing/i18n.ts"
   ],
   "entryPointStrategy": "resolve",
   "out": "docs/api",

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { baseTranslations, buildLocaleResources, withBaseTranslations } from "./i18n";
+import { checkLocales } from "./testing/i18n";
 
 describe("buildLocaleResources", () => {
   it("wraps each locale's translations in a translation namespace", () => {
@@ -26,8 +27,6 @@ function leaves(obj: Record<string, unknown>, prefix = ""): Record<string, strin
   );
 }
 
-const placeholders = (s: string) => [...s.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map(m => m[1]).sort();
-
 describe("baseTranslations", () => {
   const en = leaves(baseTranslations.en);
 
@@ -35,11 +34,8 @@ describe("baseTranslations", () => {
     expect(Object.keys(leaves(baseTranslations[locale])).sort()).toEqual(Object.keys(en).sort());
   });
 
-  it.each(Object.keys(baseTranslations).filter(l => l !== "en"))("%s keeps every {{placeholder}}", locale => {
-    const tr = leaves(baseTranslations[locale]);
-    for (const [key, value] of Object.entries(en)) {
-      expect(placeholders(tr[key]), key).toEqual(placeholders(value));
-    }
+  it("has no broken placeholders or untranslated sentences", () => {
+    expect(checkLocales({ locales: baseTranslations })).toEqual({ errors: [], warnings: [] });
   });
 });
 
