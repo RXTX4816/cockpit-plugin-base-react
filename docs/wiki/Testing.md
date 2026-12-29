@@ -68,6 +68,33 @@ Returns a mock user object (what `cockpit.user()` resolves to), with overridable
 vi.spyOn(cockpit, "user").mockResolvedValue(mockCockpitUser({ home: "/home/admin" }));
 ```
 
+### Checking translations
+
+`checkLocales` compares every locale with `en`. It returns `errors` (a lost or misspelled `{{placeholder}}`, an empty text, a key `en` doesn't have, `t("key")` with an unknown key) and `warnings` (a missing key, a sentence still in English). Fail on the errors and print the warnings, so an unfinished translation doesn't block a merge. A plugin whose locales are complete can also assert that `warnings` is empty:
+
+```ts
+/// <reference types="vite/client" />
+import { expect, it } from "vitest";
+import { withBaseTranslations } from "@rxtx4816/cockpit-plugin-base-react/i18n";
+import { checkLocales } from "@rxtx4816/cockpit-plugin-base-react/testing/i18n";
+
+const files = import.meta.glob<Record<string, unknown>>("./locales/*.json", { eager: true, import: "default" });
+const own = Object.fromEntries(Object.entries(files).map(([path, tree]) => [path.replace(/^.*\/(.+)\.json$/, "$1"), tree]));
+const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}"], {
+  eager: true,
+  query: "?raw",
+  import: "default",
+});
+
+it("has no broken translations", () => {
+  const { errors, warnings } = checkLocales({ locales: withBaseTranslations(own), sources });
+  if (warnings.length) console.warn(warnings.join("\n"));
+  expect(errors).toEqual([]);
+});
+```
+
+Plural forms English doesn't have (`_few`, `_many`) are fine. If a sentence is meant to stay English, list its key in `sameAsEnglish`, per locale or under `"*"`. Keys built at runtime (``t(`status.${state}`)``) and wrong translations are not detected.
+
 ### Running unit tests
 
 ```bash

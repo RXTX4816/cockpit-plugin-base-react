@@ -24,6 +24,7 @@ export * as useDialogState from "../hooks/useDialogState";
 export * as components from "../components/index";
 export * as systemd from "../systemd/index";
 export * as testingHelpers from "../testing/helpers";
+export * as testingI18n from "../testing/i18n";
 export * as libLogParser from "../lib/logParser";
 export * as libAnsi from "../lib/ansi";
 export * as libBytes from "../lib/bytes";

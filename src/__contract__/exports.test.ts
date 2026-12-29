@@ -64,6 +64,7 @@ const MANIFEST: Record<string, { importer: () => Promise<unknown>; exports: stri
     "mockProcess", "mockHttpClient", "mockCockpitFile", "mockCockpitPermission", "mockCockpitUser",
   ] },
   "./testing/host": { importer: () => import("../testing/host"), exports: ["FakeHost", "installFakeHost"] },
+  "./testing/i18n": { importer: () => import("../testing/i18n"), exports: ["checkLocales"] },
   // The four entries below are plain JS with no declaration file (not part of
   // the TS-checked source, no build step); each import() is followed by a
   // ts-expect-error to suppress the resulting "implicitly has an 'any' type".
