@@ -4,6 +4,12 @@
 // Print Markdown release notes for a tag range, grouped by Conventional Commit
 // type instead of the flat list `gh release create --generate-notes` produces.
 //
+// One line per pull request, whether it was squashed or merged with a merge
+// commit; commits pushed straight to the branch get a line each. A merged PR is
+// listed by its title. Its commits only get lines of their own when they belong in
+// a more important section than the title does, such as a fix inside a refactoring
+// PR. Everything users do not notice goes into a collapsed block at the end.
+//
 // Usage:
 //   node scripts/release-notes.mjs --to <tag> [--from <tag>] [--repo <owner/name>]
 //
@@ -43,7 +49,8 @@ function isMain() {
 
 /** @param {string[]} args */
 function git(args) {
-  return execFileSync("git", args, { encoding: "utf8" }).trim();
+  // Dependabot's commit bodies are long, and Node's default limit is 1 MB.
+  return execFileSync("git", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).trim();
 }
 
 /** @param {string[]} argv */
@@ -71,6 +78,9 @@ const SECTIONS = [
   ["other", "Other"],
 ];
 
+// The sections that stay visible; the others are collapsed.
+const USER_FACING = new Set(["feat", "fix", "perf", "revert"]);
+
 const CONVENTIONAL = /^(?<type>[a-z]+)(?:\((?<scope>[^)]+)\))?(?<bang>!)?:\s*(?<subject>.+)$/;
 
 /**
@@ -90,7 +100,41 @@ export function authorTag(email, name) {
 
 // git log field / record separators (US / RS control chars) so commit bodies,
 // which are multi-line, survive parsing.
-export const GIT_FORMAT = "%s%x1f%h%x1f%an%x1f%ae%x1f%b%x1e";
+export const GIT_FORMAT = "%s%x1f%h%x1f%an%x1f%ae%x1f%b%x1f%P%x1e";
+
+/** @typedef {{ subject: string, hash: string, name: string, email: string, body: string, parents: string[] }} Commit */
+
+/**
+ * @param {string} raw  output of `git log --format=<GIT_FORMAT>`
+ * @returns {Commit[]}
+ */
+function parseLog(raw) {
+  return raw
+    .split("\x1e")
+    .map((r) => r.replace(/^\s+/, ""))
+    .filter(Boolean)
+    .map((record) => {
+      const [subject, hash, name = "", email = "", body = "", parents = ""] = record.split("\x1f");
+      return { subject, hash, name, email, body, parents: parents.split(" ").filter(Boolean) };
+    });
+}
+
+/**
+ * The pull request a GitHub merge commit brought in, or null for any other commit.
+ * The title is the first line of the body (the repositories' "PR title" merge
+ * message setting); without one there is no title to list the PR by.
+ * @param {Commit} commit
+ * @returns {{ title: string, number: string, who: string } | null}
+ */
+export function mergedPullRequest({ subject, body }) {
+  const m = subject.match(/^Merge pull request (#\d+) from ([^/\s]+)\/(\S+)$/);
+  const title = body.trim().split("\n")[0].trim();
+  if (!m || !title) return null;
+  // The merge commit's author is whoever pressed the button, not who opened the PR.
+  // Bots push to the repository itself, so there the owner is not the author either.
+  const bot = m[3].match(/^(dependabot|renovate)\//);
+  return { title, number: m[1], who: `@${bot ? bot[1] : m[2]}` };
+}
 
 /**
  * Pull the description out of a `BREAKING CHANGE:` / `BREAKING-CHANGE:` footer,
@@ -113,51 +157,92 @@ export function breakingFooter(body) {
 }
 
 /**
- * @param {string} raw  output of `git log --format=<GIT_FORMAT>`
+ * Split a commit subject or PR title into its section and the text to show.
+ * @param {string} subject
+ * @returns {{ key: string, text: string, bang: boolean, prRef: string } | null} null for version-bump noise
+ */
+function classify(subject) {
+  const m = subject.match(CONVENTIONAL);
+  const type = m?.groups?.type ?? "";
+  const scope = m?.groups?.scope;
+
+  if (type === "chore" && /^(release|bump version|v?\d+\.\d+\.\d+)/i.test(m?.groups?.subject ?? "")) {
+    return null;
+  }
+
+  let key = SECTIONS.find(([t]) => t === type)?.[0] ?? "other";
+  if (type === "chore" && /deps/i.test(scope ?? "")) key = "build";
+
+  const scopePrefix = scope && key !== "build" ? `**${scope}:** ` : "";
+  const text = (m?.groups?.subject ?? subject).replace(/\s*\(#\d+\)\s*$/, "");
+  // Squash merges carry "(#NN)" in the subject.
+  const prRef = (subject.match(/\(#\d+\)\s*$/) || [""])[0].trim();
+  return { key, text: `${scopePrefix}${text}`, bang: Boolean(m?.groups?.bang), prRef };
+}
+
+/** @param {string} key */
+const rank = (key) => SECTIONS.findIndex(([k]) => k === key);
+
+/**
+ * @param {string} raw  output of `git log --first-parent --format=<GIT_FORMAT>`
+ * @param {(merge: Commit) => string} [mergedLog]  the same output for the commits a merge brought in
  * @returns {{ sections: Record<string, string[]>, breaking: string[] }}
  */
-export function groupCommits(raw) {
+export function groupCommits(raw, mergedLog = () => "") {
   /** @type {Record<string, string[]>} */
   const sections = {};
   /** @type {string[]} */
   const breaking = [];
 
-  const records = raw
-    .split("\x1e")
-    .map((r) => r.replace(/^\s+/, ""))
-    .filter(Boolean);
+  /** @param {string[]} list @param {string} line */
+  const add = (list, line) => {
+    if (!list.includes(line)) list.push(line);
+  };
 
-  for (const record of records) {
-    const [subject, hash, name = "", email = "", body = ""] = record.split("\x1f");
-    const m = subject.match(CONVENTIONAL);
-    const type = m?.groups?.type ?? "";
-    const scope = m?.groups?.scope;
-
-    // Drop release/version-bump noise.
-    if (type === "chore" && /^(release|bump version|v?\d+\.\d+\.\d+)/i.test(m?.groups?.subject ?? "")) {
-      continue;
-    }
-
-    let key = SECTIONS.find(([t]) => t === type)?.[0] ?? "other";
-    if (type === "build" || (type === "chore" && /deps/i.test(scope ?? ""))) key = "build";
-
-    const text = m?.groups?.subject ?? subject;
-    const scopePrefix = scope && key !== "build" ? `**${scope}:** ` : "";
+  /** @param {Commit} commit */
+  const addCommit = ({ subject, hash, name, email, body }) => {
+    const c = classify(subject);
+    if (!c) return;
     const who = authorTag(email, name);
-    const prRef = (subject.match(/\(#\d+\)\s*$/) || [""])[0].trim();
-    // Squash merges carry "(#NN)" in the subject; fall back to the short hash.
-    const link = prRef ? ` ${prRef}` : ` (${hash})`;
-    const suffix = `${link}${who ? ` by ${who}` : ""}`;
-
-    (sections[key] ??= []).push(`- ${scopePrefix}${text.replace(/\s*\(#\d+\)\s*$/, "")}${suffix}`);
-
+    const suffix = ` ${c.prRef || `(${hash})`}${who ? ` by ${who}` : ""}`;
+    add((sections[c.key] ??= []), `- ${c.text}${suffix}`);
     // Breaking iff the header has "!" or the body carries a real footer — never
     // from a substring match, so prose mentioning the phrase is safe.
     const footer = breakingFooter(body);
-    if (m?.groups?.bang || footer) {
-      const desc = footer || `${scopePrefix}${text.replace(/\s*\(#\d+\)\s*$/, "")}`;
-      breaking.push(`- ${desc}${suffix}`);
+    if (c.bang || footer) add(breaking, `- ${footer || c.text}${suffix}`);
+  };
+
+  for (const commit of parseLog(raw)) {
+    if (commit.parents.length < 2) {
+      addCommit(commit);
+      continue;
     }
+
+    const inner = parseLog(mergedLog(commit));
+    const pr = mergedPullRequest(commit);
+    if (!pr) {
+      inner.forEach(addCommit);
+      continue;
+    }
+
+    const title = classify(pr.title);
+    const suffix = ` (${pr.number}) by ${pr.who}`;
+    if (title) add((sections[title.key] ??= []), `- ${title.text}${suffix}`);
+
+    /** @type {string[]} */
+    const breaks = [];
+    for (const { subject, body } of inner) {
+      const c = classify(subject);
+      if (!c) continue;
+      const moreImportant = !title || rank(c.key) < rank(title.key);
+      if (USER_FACING.has(c.key) && moreImportant && c.text !== title?.text) {
+        add((sections[c.key] ??= []), `- ${c.text}${suffix}`);
+      }
+      const footer = breakingFooter(body);
+      if (c.bang || footer) breaks.push(`- ${footer || c.text}${suffix}`);
+    }
+    if (title?.bang && breaks.length === 0) breaks.push(`- ${title.text}${suffix}`);
+    breaks.forEach((line) => add(breaking, line));
   }
 
   return { sections, breaking };
@@ -171,12 +256,18 @@ export function render({ from, to, repo, sections, breaking }) {
   if (breaking.length) {
     out.push("## Breaking changes", "", ...breaking, "");
   }
-  for (const [key, heading] of SECTIONS) {
-    if (sections[key]?.length) {
-      out.push(`## ${heading}`, "", ...sections[key], "");
-    }
+  const filled = SECTIONS.filter(([key]) => sections[key]?.length);
+  for (const [key, heading] of filled.filter(([k]) => USER_FACING.has(k))) {
+    out.push(`## ${heading}`, "", ...sections[key], "");
   }
   if (out.length === 0) out.push("_No notable changes._", "");
+  const internal = filled.filter(([k]) => !USER_FACING.has(k));
+  if (internal.length) {
+    // GitHub only renders Markdown inside <details> after a blank line.
+    out.push("<details>", "<summary>Internal changes</summary>", "");
+    for (const [key, heading] of internal) out.push(`### ${heading}`, "", ...sections[key], "");
+    out.push("</details>", "");
+  }
   if (repo && from) {
     out.push(`**Full changelog**: https://github.com/${repo}/compare/${from}...${to}`);
   }
@@ -205,8 +296,11 @@ function main() {
   }
 
   const range = from ? `${from}..${to}` : to;
-  const raw = git(["log", range, "--no-merges", `--format=${GIT_FORMAT}`]);
-  const { sections, breaking } = groupCommits(raw);
+  const format = `--format=${GIT_FORMAT}`;
+  const raw = git(["log", range, "--first-parent", format]);
+  const { sections, breaking } = groupCommits(raw, ({ parents: [main, ...merged] }) =>
+    git(["log", "--no-merges", format, ...merged, `^${main}`, ...(from ? [`^${from}`] : [])]),
+  );
   process.stdout.write(render({ from, to, repo, sections, breaking }) + "\n");
 }
 
